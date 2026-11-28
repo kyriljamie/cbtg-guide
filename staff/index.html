@@ -248,6 +248,13 @@ label.lbl{font-size:.74rem;font-weight:600;letter-spacing:.14em;text-transform:u
 .ev .k{font-size:.74rem;font-weight:600;text-transform:uppercase;letter-spacing:.12em}
 .ev .k.in{color:var(--ok)} .ev .k.out{color:var(--bad)} .ev .k.stay{color:var(--warn)}
 .ev .g{font-weight:600;font-size:1.05rem}
+.pa{margin-top:8px;background:#FFFDF8;border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
+.pa .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pa small{display:block;font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.pa .note{background:#FFF3E3;border-radius:10px;padding:8px 10px;color:#6B3A0E}
+.pa label{display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.pa label input{width:22px;height:22px;accent-color:#2F5D46}
+.pa .none{color:#8A3B12;font-weight:600}
 .nlist{list-style:none;margin:0;padding:0}
 .nlist li{display:flex;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
 .nlist li:first-child{border-top:0}
@@ -442,7 +449,39 @@ async function loadPraise() {
     if (r && Array.isArray(r.praise)) { state.praise = r.praise; if (state.me && !state.view && !state.done) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
   } catch (e) { /* no praise today: the card just stays hidden */ }
 }
-async function refresh() { if (state.pin) await login(state.pin); }
+async function refresh() { state.pa = null; if (state.pin) await login(state.pin); }
+// Pre-arrival forms (guest page → staff_prearrival). Loaded when Who's coming opens.
+async function loadPA() {
+  try { const r = await rpc('staff_prearrival', { p_pin: state.pin }); state.pa = Array.isArray(r) ? r : []; } catch (e) { state.pa = []; }
+  if (state.view === 'who') render();
+}
+function paFor(b) {
+  return (state.pa || []).find((x) => x.checkIn === b.checkIn && (x.cabins || []).some((c) => (b.cabins || []).includes(c))) || null;
+}
+function gateKey(b, i) { return 'gate-' + b.checkIn + '-' + (b.cabins || []).join('+') + '-' + i; }
+function paHtml(b) {
+  if (state.pa === null) return '';
+  const x = paFor(b), f = x && x.form;
+  if (!f) return '<div class="pa"><span class="none">No pre-arrival form yet</span></div>';
+  const cars = (f.cars || []).map((c) => [c.plate, c.car].filter(Boolean).join(' · ')).filter(Boolean).join(', ');
+  const note = [f.occasion && f.occasion !== 'Just relaxing' ? '<b>' + esc(f.occasion) + ':</b> ' + esc(f.celebrant || '') : '', f.requests ? esc(f.requests) : ''].filter(Boolean).join(' · ');
+  const names = (f.names || []);
+  const total = (Number(f.adults) || 0) + (Number(f.kids) || 0);
+  let ticks = {};
+  try { ticks = JSON.parse(localStorage.getItem('cbtg-gate') || '{}'); } catch (e) { ticks = {}; }
+  const contact = f.contact || '';
+  const tel = (contact.match(/(\+?\d[\d\s-]{8,})/) || [])[1];
+  return '<div class="pa"><div class="grid"><div><small>Arrives</small><b>' + esc(f.arrival || '—') + '</b></div><div><small>Guests</small><b>' + esc(f.adults) + (f.kids ? ' + ' + esc(f.kids) + ' kids' : '') + '</b></div><div><small>Pets</small><b>' + (f.pets ? esc(f.pets) : 'None') + '</b></div></div>' +
+    (cars ? '<div><small>Car</small>' + esc(cars) + '</div>' : '') +
+    (note ? '<div class="note">' + note + '</div>' : '') +
+    (names.length ? '<div><small>Gate list · tick when they arrive</small>' + names.map((n, i) => '<label><input type="checkbox" data-gate="' + esc(gateKey(b, i)) + '"' + (ticks[gateKey(b, i)] ? ' checked' : '') + '>' + esc(n) + '</label>').join('') +
+      (total > names.length ? '<span class="small muted">+' + (total - names.length) + ' more not named</span>' : '') + '</div>' : '') +
+    (contact ? '<div><small>On the day</small>' + (tel ? '<a href="tel:' + esc(tel.replace(/[\s-]/g, '')) + '">' + esc(contact) + '</a>' : esc(contact)) + '</div>' : '') + '</div>';
+}
+document.addEventListener('change', (e) => {
+  const k = e.target && e.target.dataset && e.target.dataset.gate; if (!k) return;
+  try { const t = JSON.parse(localStorage.getItem('cbtg-gate') || '{}'); if (e.target.checked) t[k] = 1; else delete t[k]; localStorage.setItem('cbtg-gate', JSON.stringify(t)); } catch (er) { /* ignore */ }
+});
 
 async function mark(status) {
   const cabin = state.cabin;
@@ -987,6 +1026,7 @@ function renderWho() {
   }
   const stays = ups.filter((b) => b && b.s);
   const cabins = d.cabins || [];
+  if (state.pa === undefined || state.pa === null) { if (!state.paLoading) { state.paLoading = true; loadPA().finally(() => { state.paLoading = false; }); } }
   if (!state.whoDate || state.whoDate < today) state.whoDate = today;
   const sel = state.whoDate;
   const busy = (iso) => stays.some((b) => b.checkIn === iso || b.checkOut === iso) || visitsOn(d, iso).length > 0;
@@ -1009,7 +1049,7 @@ function renderWho() {
     out.forEach((b) => { outs++; evs.push('<div class="ev"><span class="k out">Check-out 12:00 NN</span>' + who(b) + '</div>'); });
     stay.forEach((b) => {
       const n = Math.round((new Date(sel + 'T00:00:00') - new Date(b.checkIn + 'T00:00:00')) / 86400000) + 1;
-      if (b.checkIn === sel) { ins++; pax += Number(b.guests) || 0; evs.push('<div class="ev"><span class="k in">Check-in 4:00 PM</span>' + who(b) + '<span class="small muted">' + b.nights + ' night' + (b.nights === 1 ? '' : 's') + ' · out ' + esc(dayText(b.checkOut)) + '</span></div>'); }
+      if (b.checkIn === sel) { ins++; pax += Number(b.guests) || 0; evs.push('<div class="ev"><span class="k in">Check-in 4:00 PM</span>' + who(b) + '<span class="small muted">' + b.nights + ' night' + (b.nights === 1 ? '' : 's') + ' · out ' + esc(dayText(b.checkOut)) + '</span>' + paHtml(b) + '</div>'); }
       else { pax += Number(b.guests) || 0; evs.push('<div class="ev"><span class="k stay">Staying · night ' + n + ' of ' + b.nights + '</span>' + who(b) + '</div>'); }
     });
     return '<section class="card"><h2 style="font-size:1.8rem">' + esc(cabinTitle(c)) + '</h2>' +

@@ -57,6 +57,14 @@ h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0}
 .chip{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:13px;font-weight:500;cursor:pointer}
 .chip.on{background:var(--night);border-color:var(--night);color:var(--onnight);font-weight:600}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
+.fld{width:100%;box-sizing:border-box;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);font-size:15px}
+textarea.fld{min-height:84px;resize:vertical}
+.lbl{font-size:13px;font-weight:600;display:block;margin-bottom:6px}
+.pa-row{display:flex;gap:8px;align-items:center}
+.pa-x{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--cream);font-size:18px;cursor:pointer;flex-shrink:0}
+.pa-add{min-height:44px;border-radius:12px;border:1.5px dashed var(--goldtext);background:transparent;color:var(--goldtext);font-weight:600;cursor:pointer}
+.pa-step{display:flex;align-items:center;gap:10px}.pa-step button{width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:var(--card);font-size:20px;cursor:pointer}.pa-step b{min-width:24px;text-align:center;font-size:18px}
+.pa-err{color:#B3261E;font-weight:600;font-size:14px;margin:0}
 .check{display:flex;gap:10px;align-items:center;font-size:14px}
 .check svg{flex-shrink:0}
 .amen{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -331,8 +339,12 @@ function render() {
     `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')" ${tab === k ? 'aria-current="page"' : ''}>${svg(k === 'home' ? 'home' : k, 22)}${l}</button>`).join('');
   const html = view ? VIEWS[view]() : TABS[tab]();
   $('#app').innerHTML = html;
-  window.scrollTo(0, 0);
+  // Stay in place when only the same screen redraws (e.g. tapping a chip in the pre-arrival form).
+  const here = tab + '|' + (view || '');
+  if (here !== lastScreen) window.scrollTo(0, 0);
+  lastScreen = here;
 }
+let lastScreen = '';
 function getRead() { try { return localStorage.getItem('rules-' + token); } catch { return null; } }
 function setRead() { try { localStorage.setItem('rules-' + token, '1'); } catch {} }
 function go(t) { tab = t; view = null; render(); }
@@ -369,7 +381,9 @@ const TABS = {
         ${p === 'before' ? `<div class="card sand"><b>Before you arrive</b>
           <div class="check">${svg('check', 20, '#2E7D4F', 2.2)}Booking confirmed</div>
           <div class="check">${svg(getRead() ? 'check' : 'rules', 20, getRead() ? '#2E7D4F' : '#7A5C17', 2)}${getRead() ? 'House rules read — salamat!' : '<a href="#" onclick="show(\'rules\');return false">Read the house rules</a>'}</div>
+          <div class="check">${svg(S.prearrival ? 'check' : 'rules', 20, S.prearrival ? '#2E7D4F' : '#7A5C17', 2)}${S.prearrival ? 'Pre-arrival form sent — salamat! <a href="#" onclick="show(\'prearrival\');return false">Edit</a>' : '<a href="#" onclick="show(\'prearrival\');return false">Fill in the pre-arrival form (2 mins)</a>'}</div>
           <div class="check">${svg('chat', 20, '#7A5C17', 2)}Message us 30 mins before you arrive</div></div>` : ''}
+        ${(p === 'before' || p === 'during') && !S.prearrival ? `<button class="card dark" style="text-align:left;cursor:pointer" onclick="show('prearrival')"><div class="row">${svg('rules', 26, '#D4AF5A', 1.7)}<div><b>Pre-arrival form</b><div style="font-size:12px;color:#BDB4A2">Arrival time, guest names for the gate, car, celebration. 2 minutes.</div></div></div></button>` : ''}
         <button class="card dark" style="text-align:left;cursor:pointer" onclick="go('album')"><div class="row">${svg('album', 26, '#D4AF5A', 1.7)}<div><b>Your CBTG album</b><div style="font-size:12px;color:#BDB4A2">Share your best moments with us</div></div></div></button>
       </div>`;
   },
@@ -437,7 +451,84 @@ const TABS = {
 function perk(t, d) { return `<div class="row" style="align-items:flex-start"><span style="width:36px;height:36px;border-radius:10px;background:#F1E7D0;display:flex;align-items:center;justify-content:center;flex-shrink:0">${svg('check', 18, '#7A5C17', 2)}</span><div><b>${esc(t)}</b><div style="font-size:13px;color:#5A5244">${esc(d)}</div></div></div>`; }
 
 let howtoIdx = 0;
+/* ------------------------------------------------------------------ pre-arrival form (Nov 29, 2026) */
+let PA = null;
+const PA_TIMES = ['4:00 PM', '5:00 PM', '6:00 PM', '7:00 PM', 'Later'];
+const PA_OCC = ['Birthday', 'Anniversary', 'Reunion', 'Just relaxing'];
+function paInit() {
+  const d = (S.prearrival && S.prearrival.data) || {}, s = stay();
+  PA = { arrival: d.arrival || '', adults: d.adults || Math.max(1, +s.pax || 1), kids: d.kids || 0,
+    names: d.names && d.names.length ? d.names.slice() : ['', '', ''], cars: d.cars && d.cars.length ? d.cars.map((c) => ({ ...c })) : [{ plate: '', car: '' }],
+    pets: d.pets || 0, occasion: d.occasion || '', celebrant: d.celebrant || '', requests: d.requests || '', contact: d.contact || '',
+    rules: !!d.rules || !!getRead(), err: '', busy: false };
+}
+function paSet(k, v) { PA[k] = v; }
+function paPick(k, v) { PA[k] = PA[k] === v ? (k === 'arrival' ? '' : k === 'pets' ? 0 : '') : v; render(); }
+function paNum(k, d) { PA[k] = Math.max(k === 'adults' ? 1 : 0, Math.min(30, (+PA[k] || 0) + d)); render(); }
+function paName(i, v) { PA.names[i] = v; }
+function paCar(i, k, v) { PA.cars[i][k] = v; }
+function paAdd(k) { if (k === 'names' && PA.names.length < 30) PA.names.push(''); if (k === 'cars' && PA.cars.length < 5) PA.cars.push({ plate: '', car: '' }); render(); }
+function paDel(k, i) { PA[k].splice(i, 1); if (!PA[k].length) PA[k].push(k === 'cars' ? { plate: '', car: '' } : ''); render(); }
+async function paSend() {
+  if (!PA.arrival) { PA.err = 'Pakipili po ang arrival time.'; return render(); }
+  if (!PA.names.some((n) => n.trim().length >= 2)) { PA.err = 'Pakilagay po ang kahit isang pangalan para sa gate list.'; return render(); }
+  if (!PA.rules) { PA.err = 'Paki-tick po ang house rules.'; return render(); }
+  PA.err = ''; PA.busy = true; render();
+  try {
+    const r = await rpc('stay_prearrival_save', { p_token: token, p_data: { arrival: PA.arrival, adults: PA.adults, kids: PA.kids, names: PA.names, cars: PA.cars,
+      pets: PA.pets, occasion: PA.occasion, celebrant: PA.celebrant, requests: PA.requests, contact: PA.contact, rules: PA.rules ? 'yes' : '' } });
+    if (r.error) throw new Error(r.error);
+    S.prearrival = { data: r.data, at: new Date().toISOString() };
+    if (PA.rules) setRead();
+    PA.busy = false; show('prearrivalDone');
+  } catch (e) { PA.busy = false; PA.err = e.message && !/fetch/i.test(e.message) ? e.message : 'Walang internet? Pakisubukan ulit.'; render(); }
+}
+
 const VIEWS = {
+  prearrival() {
+    if (!PA) paInit();
+    const s = stay(), named = PA.names.filter((n) => n.trim()).length;
+    const chip = (k, v, label) => `<button class="chip ${PA[k] === v ? 'on' : ''}" onclick='paPick(${JSON.stringify(k)}, ${JSON.stringify(v)})'>${esc(label || v)}</button>`;
+    return `${topBar('Pre-arrival form')}<div class="body">
+      <p class="msg" style="margin:0">${esc((s.cabinNames || []).join(' + '))} · ${esc(dayLabel(s.checkIn))} · ${esc(s.pax)} guests. Para po sa gate list at para handa ang lahat pagdating niyo. 2 minutes lang.</p>
+      <div class="card"><b>What time will you arrive?</b><div class="chips">${PA_TIMES.map((t) => chip('arrival', t)).join('')}</div>
+        <span style="font-size:12px;color:#6B6253">Check-in is ${esc(s.inTime || '4:00 PM')}. Late arrival? You still get your full 20 hours.</span></div>
+      <div class="card"><b>Who's coming?</b>
+        <div class="grid2"><div><span class="lbl">Adults</span><div class="pa-step"><button aria-label="Fewer adults" onclick="paNum('adults',-1)">−</button><b>${PA.adults}</b><button aria-label="More adults" onclick="paNum('adults',1)">+</button></div></div>
+          <div><span class="lbl">Kids (below 12)</span><div class="pa-step"><button aria-label="Fewer kids" onclick="paNum('kids',-1)">−</button><b>${PA.kids}</b><button aria-label="More kids" onclick="paNum('kids',1)">+</button></div></div></div>
+        <span class="lbl" style="margin:4px 0 0">Guest names (for the gate list)</span>
+        ${PA.names.map((n, i) => `<div class="pa-row"><input class="fld" value="${esc(n)}" placeholder="Guest ${i + 1} name" aria-label="Guest ${i + 1} name" maxlength="60" oninput="paName(${i}, this.value)"><button class="pa-x" aria-label="Remove guest ${i + 1}" onclick="paDel('names', ${i})">×</button></div>`).join('')}
+        <button class="pa-add" onclick="paAdd('names')">+ Add a guest</button>
+        <span style="font-size:12px;color:#6B6253">${esc(s.pax)} guests booked${named ? ` · ${named} named` : ''}. Extra guests on arrival are ₱750 each.</span></div>
+      <div class="card"><b>Vehicles</b>
+        ${PA.cars.map((c, i) => `<div class="pa-row"><input class="fld" style="flex:1" value="${esc(c.plate)}" placeholder="Plate no." aria-label="Plate number ${i + 1}" maxlength="12" oninput="paCar(${i}, 'plate', this.value)"><input class="fld" style="flex:1.3" value="${esc(c.car)}" placeholder="Car (e.g. White Innova)" aria-label="Car ${i + 1}" maxlength="40" oninput="paCar(${i}, 'car', this.value)"><button class="pa-x" aria-label="Remove car ${i + 1}" onclick="paDel('cars', ${i})">×</button></div>`).join('')}
+        <button class="pa-add" onclick="paAdd('cars')">+ Add a car</button>
+        <span style="font-size:12px;color:#6B6253">Free parking inside. Walang kotse? Leave it blank.</span></div>
+      <div class="card"><b>Pets</b><div class="chips">${chip('pets', 0, 'No pets')}${chip('pets', 1, '1 pet')}${chip('pets', 2, '2 pets')}${chip('pets', 3, '3 pets')}</div>
+        <span style="font-size:12px;color:#6B6253">₱500 per pet, added to your balance.</span></div>
+      <div class="card"><b>Celebrating something?</b><div class="chips">${PA_OCC.map((o) => chip('occasion', o)).join('')}</div>
+        ${PA.occasion && PA.occasion !== 'Just relaxing' ? `<label><span class="lbl">Celebrant's name and age</span><input class="fld" value="${esc(PA.celebrant)}" placeholder="e.g. Lola Nena, 80" maxlength="80" oninput="paSet('celebrant', this.value)"></label>
+        <span style="font-size:12px;color:#6B6253">Want a birthday backdrop or personalized song (from ₱200)? We'll message you.</span>` : ''}</div>
+      <div class="card"><b>Anything we should prepare?</b>
+        <textarea class="fld" placeholder="Extra pillows, senior guest, early arrival…" maxlength="600" oninput="paSet('requests', this.value)">${esc(PA.requests)}</textarea>
+        <label><span class="lbl">Contact person on the day</span><input class="fld" value="${esc(PA.contact)}" placeholder="Name · mobile number" maxlength="80" oninput="paSet('contact', this.value)"></label></div>
+      <label class="check" style="font-size:14px"><input type="checkbox" ${PA.rules ? 'checked' : ''} style="width:22px;height:22px;accent-color:#7A5C17" onchange="paSet('rules', this.checked)"> I've read the <a href="#" onclick="show('rules');return false">house rules</a> and will share them with my group.</label>
+      ${PA.err ? `<p class="pa-err" role="alert">${esc(PA.err)}</p>` : ''}
+      <button class="btn block" ${PA.busy ? 'disabled' : ''} onclick="paSend()">${PA.busy ? 'Sending…' : S.prearrival ? 'Save changes' : 'Send to CBTG'}</button>
+      <p style="font-size:12px;color:#8A8170;margin:0;text-align:center">You can update this anytime before check-in.</p>
+    </div>`;
+  },
+  prearrivalDone() {
+    const d = (S.prearrival && S.prearrival.data) || {}, s = stay();
+    const row = (k, v) => v ? `<div class="between" style="font-size:14px;padding:6px 0;border-bottom:1px solid var(--line)"><span style="color:#6B6253">${esc(k)}</span><b style="text-align:right">${esc(v)}</b></div>` : '';
+    const names = (d.names || []).length;
+    return `${topBar('Pre-arrival form')}<div class="body">
+      <div class="card" style="align-items:center;text-align:center">${svg('check', 34, '#2E7D4F', 2.4)}<h2 style="font-size:26px">Salamat, ${esc(s.firstName || 'po')}!</h2>
+        <span style="font-size:14px;color:#5A5244">Natanggap na po namin. Ihahanda namin ang ${esc((s.cabinNames || []).join(' + '))} para sa inyo.</span></div>
+      <div class="card" style="gap:0">${row('Arrival', d.arrival)}${row('Guests', `${d.adults || 0} adults${d.kids ? `, ${d.kids} kids` : ''}${names ? ` · ${names} named` : ''}`)}${row('Car', (d.cars || []).map((c) => [c.plate, c.car].filter(Boolean).join(' · ')).join(', '))}${row('Pets', d.pets ? `${d.pets} (₱${(d.pets * 500).toLocaleString()})` : '')}${row('Celebration', [d.occasion, d.celebrant].filter(Boolean).join(' · '))}${row('Requests', d.requests)}${row('On the day', d.contact)}</div>
+      <button class="btn light block" onclick="PA=null;show('prearrival')">Edit my details</button>
+      <button class="btn block" onclick="go('home')">Back to my guest page</button></div>`;
+  },
   pay() {
     const s = stay(), m = PAY_METHODS[payMethod] || PAY_METHODS[0];
     if (!(s.balance > 0)) return `${topBar('Payment')}<div class="body"><div class="card sand"><div class="check">${svg('check', 20, '#2E7D4F', 2.2)}Fully paid na po. Salamat!</div></div></div>`;
