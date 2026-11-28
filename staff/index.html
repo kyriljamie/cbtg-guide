@@ -460,7 +460,7 @@ function paFor(b) {
 }
 function gateKey(b, i) { return 'gate-' + b.checkIn + '-' + (b.cabins || []).join('+') + '-' + i; }
 function paHtml(b) {
-  if (state.pa === null) return '';
+  if (state.pa == null) return '';
   const x = paFor(b), f = x && x.form;
   if (!f) return '<div class="pa"><span class="none">No pre-arrival form yet</span></div>';
   const cars = (f.cars || []).map((c) => [c.plate, c.car].filter(Boolean).join(' · ')).filter(Boolean).join(', ');

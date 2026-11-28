@@ -475,7 +475,7 @@ async function paSend() {
   if (!PA.rules) { PA.err = 'Paki-tick po ang house rules.'; return render(); }
   PA.err = ''; PA.busy = true; render();
   try {
-    const r = await rpc('stay_prearrival_save', { p_token: token, p_data: { arrival: PA.arrival, adults: PA.adults, kids: PA.kids, names: PA.names, cars: PA.cars,
+    const r = await rpc('stay_prearrival_save', { p_token: token, p_data: { arrival: PA.arrival, adults: PA.adults, kids: PA.kids, names: PA.names.map((n) => n.trim()).filter((n) => n.length >= 2), cars: PA.cars.filter((c) => (c.plate || '').trim() || (c.car || '').trim()),
       pets: PA.pets, occasion: PA.occasion, celebrant: PA.celebrant, requests: PA.requests, contact: PA.contact, rules: PA.rules ? 'yes' : '' } });
     if (r.error) throw new Error(r.error);
     S.prearrival = { data: r.data, at: new Date().toISOString() };
@@ -512,7 +512,7 @@ const VIEWS = {
       <div class="card"><b>Anything we should prepare?</b>
         <textarea class="fld" placeholder="Extra pillows, senior guest, early arrival…" maxlength="600" oninput="paSet('requests', this.value)">${esc(PA.requests)}</textarea>
         <label><span class="lbl">Contact person on the day</span><input class="fld" value="${esc(PA.contact)}" placeholder="Name · mobile number" maxlength="80" oninput="paSet('contact', this.value)"></label></div>
-      <label class="check" style="font-size:14px"><input type="checkbox" ${PA.rules ? 'checked' : ''} style="width:22px;height:22px;accent-color:#7A5C17" onchange="paSet('rules', this.checked)"> I've read the <a href="#" onclick="show('rules');return false">house rules</a> and will share them with my group.</label>
+      <label class="check" style="font-size:14px"><input type="checkbox" ${PA.rules ? 'checked' : ''} style="width:22px;height:22px;accent-color:#7A5C17" onchange="paSet('rules', this.checked)"><span>I've read the <a href="#" onclick="show('rules');return false">house rules</a> and will share them with my group.</span></label>
       ${PA.err ? `<p class="pa-err" role="alert">${esc(PA.err)}</p>` : ''}
       <button class="btn block" ${PA.busy ? 'disabled' : ''} onclick="paSend()">${PA.busy ? 'Sending…' : S.prearrival ? 'Save changes' : 'Send to CBTG'}</button>
       <p style="font-size:12px;color:#8A8170;margin:0;text-align:center">You can update this anytime before check-in.</p>
