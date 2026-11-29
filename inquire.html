@@ -137,6 +137,8 @@ footer a{color:var(--soft)}
         <label><span class="lbl">How many guests</span><input type="number" id="guests" inputmode="numeric" min="1" max="24" value="8"></label>
         <label><span class="lbl">Pets (₱500 each)</span><select id="pets"><option value="0">No pets</option><option value="1">1 pet</option><option value="2">2 pets</option><option value="3">3 pets</option><option value="4">4 pets</option><option value="5">5 pets</option></select></label>
         <p class="fine" style="margin-top:4px">Couple rate: Charlotte for 2 guests is ₱6,500 Sun–Thu / ₱7,000 Fri–Sat.</p>
+        <label style="margin-top:12px"><span class="lbl">Discount code (optional)</span><input id="code" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="If you have one"></label>
+        <p class="fine" id="code-msg" hidden aria-live="polite" style="margin-top:4px"></p>
       </div>
       <div id="g-rb" hidden>
         <span class="lbl">Guests</span>
@@ -299,6 +301,41 @@ footer a{color:var(--soft)}
   for (var i = 1; i <= 14; i++) { var o = document.createElement("option"); o.value = i; o.textContent = i + (i > 1 ? " nights" : " night"); $("nights").appendChild(o); }
   $("nights").onchange = function () { if (ci && !rangeFree(ci)) ci = null; renderCal(); };
 
+  /* ---------- discount code (checked by the server: cbtg_quote, same as the website) ---------- */
+  var disc = { code: "", pct: 0, err: "", busy: false }, cTimer = null, cSeq = 0;
+  function codeMsg() {
+    var el = $("code-msg"), c = $("code").value.trim();
+    if (!c) { el.hidden = true; return; }
+    el.hidden = false;
+    if (disc.busy) { el.className = "fine"; el.textContent = "Checking the code…"; return; }
+    if (disc.err) { el.className = "err"; el.textContent = disc.err; return; }
+    if (disc.pct) {
+      el.className = "fine";
+      el.innerHTML = '<b style="color:var(--forest)">✓ ' + esc(disc.code.toUpperCase()) + " · " + disc.pct + "% off</b>" +
+        (disc.discount ? " · −" + peso(disc.discount) + ", total " + peso(disc.total) + " (30% fee " + peso(disc.fee) + ")" : " · pick your cabin and dates to see the price");
+    }
+  }
+  function checkCode(then) {
+    var c = $("code").value.trim(), seq = ++cSeq;
+    if (!c) { disc = { code: "", pct: 0, err: "", busy: false }; codeMsg(); if (then) then(); return; }
+    if (!opt) { disc = { code: c, pct: 0, err: "", busy: false }; $("code-msg").hidden = false; $("code-msg").className = "fine"; $("code-msg").textContent = "Pick a cabin first, then we'll check the code."; if (then) then(); return; }
+    disc = { code: c, pct: 0, err: "", busy: true }; codeMsg();
+    var d0 = ci || today, d1 = addDays(d0, ci ? nightsNow() : 1);
+    post("cbtg_quote", { p_option: opt, p_in: d0, p_out: d1, p_guests: Math.max(1, Math.round(+$("guests").value) || 1), p_code: c, p_pets: +$("pets").value || 0 }).then(function (j) {
+      if (seq !== cSeq) return;
+      disc.busy = false;
+      if (j && j.codeError) disc.err = j.codeError;
+      else if (j && j.pct) { disc.pct = +j.pct; if (ci) { disc.discount = +j.discount || 0; disc.total = +j.total || 0; disc.fee = +j.fee || 0; } }
+      else disc.err = "We couldn't check that code. Try again.";
+      codeMsg(); if (then) then();
+    }).catch(function () { if (seq !== cSeq) return; disc.busy = false; disc.err = "We couldn't check that code. Try again."; codeMsg(); if (then) then(); });
+  }
+  function recheckSoon() { clearTimeout(cTimer); if ($("code").value.trim()) cTimer = setTimeout(function () { checkCode(); }, 450); }
+  $("code").addEventListener("input", recheckSoon);
+  ["guests", "pets", "nights"].forEach(function (id) { $(id).addEventListener("change", recheckSoon); });
+  $("cal").addEventListener("click", function () { if (mode === "new") recheckSoon(); });
+  document.querySelectorAll(".chip[data-o]").forEach(function (c) { c.addEventListener("click", recheckSoon); });
+
   /* ---------- rebooking ---------- */
   function renderGuests() {
     if (!bk) return;
@@ -404,13 +441,20 @@ footer a{color:var(--soft)}
   $("f").addEventListener("submit", function (e) {
     e.preventDefault(); if (sending) return;
     var p = problem(); showErr("err", p); if (p) return;
+    if (mode === "new") {
+      var typed = $("code").value.trim();
+      if (typed && (typed.toUpperCase() !== disc.code.toUpperCase() || disc.busy || (!disc.pct && !disc.err))) {
+        return checkCode(function () { if (disc.pct) $("f").requestSubmit ? $("f").requestSubmit() : $("send").click(); else showErr("err", disc.err || "Please check the discount code, or leave it blank."); });
+      }
+      if (typed && disc.err) return showErr("err", "That discount code isn't valid. Check it, or leave it blank.");
+    }
     sending = true; var btn = $("send"); btn.disabled = true; btn.textContent = "Sending…";
     var done = function () { sending = false; btn.disabled = false; btn.textContent = TXT[mode].send; };
     var req = mode === "new"
       ? post("booking_request", { p_data: {
           option: opt, name: $("name").value.trim(), phone: $("phone").value.trim(), email: $("email").value.trim(),
           checkIn: ci, checkOut: addDays(ci, nightsNow()), guests: Math.round(+$("guests").value), pets: +$("pets").value || 0, occasion: "",
-          note: ("[Inquiry form] " + bdayNote() + $("note").value.trim()).trim() } })
+          note: ("[Inquiry form] " + bdayNote() + $("note").value.trim()).trim(), code: disc.pct ? disc.code : "" } })
       : post("rebook_request", { p_data: { no: bk.no, phone: $("rb-ph").value, checkIn: ci, guests: gRb,
           email: $("email").value.trim(), note: (bdayNote() + $("note").value.trim()).trim() }, p_save: true });
     req.then(function (j) {
@@ -432,7 +476,8 @@ footer a{color:var(--soft)}
       $("d-msg").innerHTML = "Keep this reference. We'll text you at <b></b> to confirm your dates.";
       $("d-msg").querySelector("b").textContent = $("phone").value.trim();
       $("d-list").innerHTML = row("Cabin", esc(OPTS[opt].name)) + row("Dates", nice(ci) + " to " + nice(co) + " (" + n + (n > 1 ? " nights)" : " night)")) +
-        row("Guests", esc(Math.round(+$("guests").value))) + (j.couple ? row("Rate", "Couple rate") : "") + (j.petFee ? row("Pets", esc(j.pets) + " × ₱500 = " + peso(j.petFee)) : "") + row("Total", peso(j.total)) + row("30% fee", peso(j.fee)) +
+        row("Guests", esc(Math.round(+$("guests").value))) + (j.couple ? row("Rate", "Couple rate") : "") + (j.petFee ? row("Pets", esc(j.pets) + " × ₱500 = " + peso(j.petFee)) : "") +
+        (+j.discount ? row("Discount", esc(disc.code.toUpperCase()) + " (" + disc.pct + "%) −" + peso(j.discount)) : "") + row("Total", peso(j.total)) + row("30% fee", peso(j.fee)) +
         (bday ? row("Birthday add-on", esc(bday.name) + " · ₱" + esc(bday.price) + " (added to your balance)") : "");
       $("d-foot").textContent = "Not booked yet: the cabin is held only after the reservation fee is paid.";
     } else {
